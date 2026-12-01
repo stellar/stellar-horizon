@@ -5,12 +5,57 @@ file. This project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+### Updated
+- Updated `go-stellar-sdk` and moved Horizon's HTTP router from `go-chi/chi` v4 to its maintained v5 line. This updates `golang.org/x/net`, `github.com/klauspost/compress` and `go.opentelemetry.io/otel/sdk` to versions without the known vulnerabilities that `govulncheck` reports. Building Horizon now requires Go 1.26.
+- Compressed responses now send `Vary: Accept-Encoding` in addition to `Vary: Origin`. Before, compression replaced `Vary: Origin`.
+- A `405 Method Not Allowed` response now lists the allowed methods in an `Allow` header.
+
+## 30.0.1
+
+### Fixed
+- Ingestion reads a ledger's meta from captive core whatever its size. A ledger whose meta was larger than 256 MiB stopped ingestion.
+- Ingestion no longer stops at a ledger that removes more than 65,535 trust lines. Removing them used one database parameter per trust line, and PostgreSQL allows at most 65,535 in one statement.
+- Ingestion finds the offer change of each trade in one lookup. For every offer an operation crossed, it rebuilt and sorted all of the operation's changes, so an operation that crossed thousands of offers stalled ingestion.
+- Ingestion applies the changes of a parallel Soroban phase in the order stellar-core applies them. An account changed by more than one transaction in the same phase could be stored with outdated state.
+- Transaction submission no longer gets stuck when more than 16,384 submissions are pending on one instance. The query for their results failed at that size, so they were never finished or timed out until a restart.
+- With history archive caching on (the default), the bucket cache no longer grows without bound. An abandoned download stops writing to it, partial files are no longer cached, and the cache stays within its 10 GiB budget.
+
+### Updated
+- `POST /transactions` and `POST /transactions_async` no longer decode the submitted transaction envelope. They validate it and read its hash, source account and sequence numbers through XDR views. A well-formed envelope is no longer rejected because its decoded form would exceed 1 MB; stellar-core's size limits apply instead. An envelope that stellar-core could not decode, because it is nested deeper than core allows or has extra bytes after it, is rejected as `transaction_malformed`. A line break after the base64 envelope is now ignored, as stellar-core ignores it.
+
+## 30.0.0
+
+**This release adds support for Protocol 30.**
+
+### Added
+- Added Protocol 30 support and bumped `MaxSupportedProtocolVersion` to 30 ([#237](https://github.com/stellar/stellar-horizon/pull/237)). A Stellar Asset Contract `transfer` or `mint` to a muxed contract (`W...`) gives the `contract_credited` effect `contract_muxed` and `contract_muxed_id` fields.
+
+### Fixed
+- The asset ingestion filter now matches rules on ledger entry changes and on Soroban data in the envelope, in addition to operation bodies. These transactions are now ingested when they involve a whitelisted asset:
+  - path payments routed through the asset
+  - trustline flag changes and sponsorship revocations of trustlines
+  - calls to the Stellar Asset Contract of the asset, including the contract for native lumens, and deployments of that contract
+  - `ExtendFootprintTTL` and `RestoreFootprint` on entries of that contract
+  - claims and clawbacks of claimable balances, when the transaction succeeds
+  - liquidity pool deposits and withdrawals, when the transaction succeeds
+  - A failed claim, clawback, deposit or withdrawal is still dropped. The operation body carries only a balance id or a pool id, and a failed transaction writes no operation changes. A failed payment or offer in the same asset is kept. So `include_failed` history for an asset depends on the operation type.
+- The admin API rejects malformed asset whitelist entries that are not already stored. It stores each valid entry in canonical form. The response lists every rejected entry.
+- Operators running with an asset filter can re-run historical range ingestion to back-fill transactions that earlier versions skipped. `db reingest range` first deletes all history in the range, then ingests it again through the filter config stored now. Do this only when the filter config has not changed since the range was first ingested. Otherwise transactions the current config does not keep are deleted, and `db detect-gaps` does not report them.
+- The asset ingestion filter now matches rules on the inner operations of fee-bump transactions. Earlier versions collected operations only from TxV0 and Tx envelopes, so a fee-bump transaction was not ingested even when its inner operations referenced a whitelisted asset.
+- The contract balances behind the `contracts` fields of `/assets` are tracked by ledger key, so each stored balance follows the latest value of its ledger entry, and the contract stats are adjusted from the stored balances. Expired contract balances and asset contracts are removed whenever their expiration ledger has passed, rather than only in the ledger right after it.
+
+### Updated
+- SSE streams are now compressed for clients that send `Accept-Encoding: gzip` or `deflate`, like other responses. A 200-event stream is about 80-90% smaller; clients that don't accept compression get the same response as before.
+- Responses are now gzipped for axios 0.x (js-stellar-sdk before 11.0) and Guzzle (PHP SDK) clients even though they send no `Accept-Encoding`, since both always decode gzip. Their large list pages are about 90% smaller.
+- The `method` label of the `horizon_http_requests_duration_seconds`, `horizon_http_requests_in_flight` and `horizon_http_requests_received` metrics reports standard HTTP methods as before and groups any other method under `OTHER`.
+- State verification compares the asset contracts, contract balances and contract stats behind the `contracts` fields of `/assets` with the history archive, only for Stellar Asset Contracts, and a difference marks the ingestion state invalid, like a difference in any other ingested data.
+
 ## 29.0.0
 
 **This release adds support for Protocol 29.**
 
 ### Added
-- Added Protocol 29 support and bumped `MaxSupportedProtocolVersion` to 29.
+- Added Protocol 29 support and bumped `MaxSupportedProtocolVersion` to stable 29.
 
 ## 28.0.1
 

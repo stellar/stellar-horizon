@@ -9,10 +9,9 @@ import (
 	"time"
 
 	"github.com/stellar/go-stellar-sdk/clients/stellarcore"
-	"github.com/stellar/go-stellar-sdk/xdr"
 
-	"github.com/go-chi/chi"
-	chimiddleware "github.com/go-chi/chi/middleware"
+	"github.com/go-chi/chi/v5"
+	chimiddleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/rs/cors"
@@ -29,9 +28,6 @@ import (
 	"github.com/stellar/stellar-horizon/internal/render/sse"
 	"github.com/stellar/stellar-horizon/internal/txsub"
 )
-
-// Decoded output size limit for XDR unmarshaling of user-supplied input.
-const transactionDecodeMaxMemory = 1024 * 1024 // 1 MB
 
 type RouterConfig struct {
 	DBSession             db.SessionInterface
@@ -84,6 +80,11 @@ func NewRouter(config *RouterConfig, serverMetrics *ServerMetrics, ledgerState *
 	return &result, nil
 }
 
+// compressedContentTypes are the response types gzipped or deflated for clients
+// that accept it. SSE streams flush after every event, and the compressor flushes
+// with them, so compressing streams doesn't hold events back.
+var compressedContentTypes = []string{"application/hal+json", "text/event-stream"}
+
 func (r *Router) addMiddleware(config *RouterConfig,
 	rateLimitter *throttled.HTTPRateLimiter,
 	serverMetrics *ServerMetrics) {
@@ -99,7 +100,10 @@ func (r *Router) addMiddleware(config *RouterConfig,
 	}))
 	r.Use(loggerMiddleware(serverMetrics))
 	if config.MaxConcurrentRequests > 0 {
-		r.Use(chimiddleware.Throttle(int(config.MaxConcurrentRequests)))
+		r.Use(chimiddleware.ThrottleWithOpts(chimiddleware.ThrottleOpts{
+			Limit:      int(config.MaxConcurrentRequests),
+			StatusCode: http.StatusServiceUnavailable,
+		}))
 	}
 	r.Use(timeoutMiddleware(config.ConnectionTimeout))
 	if config.MaxHTTPRequestSize > 0 {
@@ -108,7 +112,8 @@ func (r *Router) addMiddleware(config *RouterConfig,
 		})
 	}
 	r.Use(recoverMiddleware)
-	r.Use(chimiddleware.Compress(flate.DefaultCompression, "application/hal+json"))
+	r.Use(gzipForDecodingClients)
+	r.Use(chimiddleware.Compress(flate.DefaultCompression, compressedContentTypes...))
 
 	c := cors.New(cors.Options{
 		AllowedOrigins:         []string{},
@@ -349,7 +354,6 @@ func (r *Router) addRoutes(config *RouterConfig, rateLimiter *throttled.HTTPRate
 		DisableTxSub:      config.DisableTxSub,
 		CoreStateGetter:   config.CoreGetter,
 		SkipTxMeta:        config.SkipTxMeta,
-		DecodeOptions:     xdr.DecodeOptions{MaxMemoryBytes: transactionDecodeMaxMemory},
 	}})
 
 	// Async Transaction submission API
@@ -361,7 +365,6 @@ func (r *Router) addRoutes(config *RouterConfig, rateLimiter *throttled.HTTPRate
 			HTTP: http.DefaultClient,
 			URL:  config.StellarCoreURL,
 		}, config.PrometheusRegistry, "async_txsub"),
-		DecodeOptions: xdr.DecodeOptions{MaxMemoryBytes: transactionDecodeMaxMemory},
 	}})
 
 	// Network state related endpoints

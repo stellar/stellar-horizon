@@ -6,47 +6,44 @@ on:
   pull_request:
 
 jobs:
-  integration-p28-pkg:
-    name: Integration tests (P28)
-    uses: ./.github/workflows/integration-tests.yml
-    with:
-      protocol_version: '28'
-      # The P28 leg runs the NEW core and rpc builds at protocol 28 — the point
-      # is verifying the updated binaries still serve the previous protocol
-      # (the real configuration during the upgrade window), not re-testing
-      # already-shipped versions against each other.
-      core_deb_version: '29.0.0-3589.4eb833373.jammy~buildtests'
-      core_docker_img: 'stellar/stellar-core:29.0.0-3589.4eb833373.jammy'
-      stellar_rpc_docker_img: 'stellar/stellar-rpc:29.0.0'
-      # The full go/postgres matrix runs only on pushes to main since they're
-      # non-blocking and happen in the background. Everyday PRs get the single 
-      # latest-go/latest-pg job.
-      full_matrix: ${{ github.event_name == 'push' }}
-
   integration-p29-pkg:
     name: Integration tests (P29)
     uses: ./.github/workflows/integration-tests.yml
     with:
       protocol_version: '29'
-      core_deb_version: '29.0.0-3589.4eb833373.jammy~buildtests'
-      core_docker_img: 'stellar/stellar-core:29.0.0-3589.4eb833373.jammy'
-      stellar_rpc_docker_img: 'stellar/stellar-rpc:29.0.0'
+      # Both legs run stellar-core 30.0.0 and stellar-rpc 30.0.0; this one
+      # checks them at protocol 29.
+      core_deb_version: '30.0.0-3642.0e49751aa.noble~buildtests'
+      core_docker_img: 'stellar/stellar-core:30.0.0-3642.0e49751aa.noble'
+      stellar_rpc_docker_img: 'stellar/stellar-rpc:30.0.0-220'
+      # The full postgres matrix runs only on pushes to main since they're
+      # non-blocking and happen in the background. Everyday PRs get the single 
+      # latest-pg job.
       full_matrix: ${{ github.event_name == 'push' }}
+    secrets:
+      INTERNAL_GO_MODULES_GH_APP_CLIENT_ID: ${{ secrets.INTERNAL_GO_MODULES_GH_APP_CLIENT_ID }}
+      INTERNAL_GO_MODULES_GH_APP_PRIVATE_KEY: ${{ secrets.INTERNAL_GO_MODULES_GH_APP_PRIVATE_KEY }}
 
-  # integration-p29-src:
-  #   name: Integration tests (P29, core from source)
-  #   uses: ./.github/workflows/integration-tests.yml
-  #   with:
-  #     protocol_version: '29'
-  #     core_git_ref: 'master'
-  #     stellar_rpc_docker_img: 'stellar/stellar-rpc:29.0.0'
+  integration-p30-pkg:
+    name: Integration tests (P30)
+    uses: ./.github/workflows/integration-tests.yml
+    with:
+      protocol_version: '30'
+      core_deb_version: '30.0.0-3642.0e49751aa.noble~buildtests'
+      core_docker_img: 'stellar/stellar-core:30.0.0-3642.0e49751aa.noble'
+      stellar_rpc_docker_img: 'stellar/stellar-rpc:30.0.0-220'
+    secrets:
+      INTERNAL_GO_MODULES_GH_APP_CLIENT_ID: ${{ secrets.INTERNAL_GO_MODULES_GH_APP_CLIENT_ID }}
+      INTERNAL_GO_MODULES_GH_APP_PRIVATE_KEY: ${{ secrets.INTERNAL_GO_MODULES_GH_APP_PRIVATE_KEY }}
 
   verify-range:
     name: Test (and push) verify-range image
+    # The image builds horizon from a clone of the public repo, so the internal repo
+    # could only test commits that are already public.
+    if: github.repository == 'stellar/stellar-horizon'
     runs-on: ubuntu-24.04
     env:
-      GO_VERSION: 1.25.0
-      STELLAR_CORE_VERSION: 29.0.0-3589.4eb833373.noble
+      STELLAR_CORE_VERSION: 30.0.0-3642.0e49751aa.noble
     steps:
       - uses: actions/checkout@v3
         with:
@@ -55,7 +52,7 @@ jobs:
 
       - name: Build and test the Verify Range Docker image
         run: |
-          docker build --build-arg="GO_VERSION=$GO_VERSION" --build-arg="STELLAR_CORE_VERSION=$STELLAR_CORE_VERSION" -f docker/verify-range/Dockerfile -t stellar/horizon-verify-range docker/verify-range/
+          docker build --build-arg="GO_VERSION=$(sed -n 's/^toolchain go//p' go.mod)" --build-arg="STELLAR_CORE_VERSION=$STELLAR_CORE_VERSION" -f docker/verify-range/Dockerfile -t stellar/horizon-verify-range docker/verify-range/
           # Any range should do for basic testing, this range was chosen pretty early in history so that it only takes a few mins to run
           docker run -e BRANCH=$(git rev-parse HEAD) -e FROM=10000063 -e TO=10000127 stellar/horizon-verify-range
 
