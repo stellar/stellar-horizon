@@ -34,7 +34,8 @@ permissions: {}
 
 jobs:
   build:
-    runs-on: ubuntu-22.04
+    # The one .deb is published for jammy and noble, and installs on both
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
@@ -114,7 +115,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends devscripts debhelper
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends devscripts debhelper build-essential
           DEB_VERSION="${VERSION}-$(date +%s)"
           dch --changelog packages/stellar-horizon/debian/changelog --distribution jammy \
             --newversion "${DEB_VERSION}" "New horizon version"
