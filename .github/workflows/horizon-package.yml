@@ -8,8 +8,8 @@ name: Horizon package
 # staging role and the publisher only trust main. The `ref` input picks what to build. Which
 # repo, distros and components the package goes to is set in the publisher's policy, not here.
 #
-# Package revisions start at 1000 (1000 + the run number), above those of packages built
-# elsewhere, so no two builds publish the same version.
+# The package revision is the build time in Unix seconds, like VS Code's packages: every build,
+# in either repo or on a re-run, gets a new version that sorts above the builds before it.
 on:
   workflow_dispatch:
     inputs:
@@ -76,6 +76,8 @@ jobs:
           # Hyphens would break Debian's version ordering
           [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(~[a-z0-9~]+)?$ ]] ||
             { echo "::error::Version ${VERSION} doesn't match X.Y.Z or X.Y.Z~tag"; exit 1; }
+          # vnext builds have their own pipeline, and a build here would sort above its builds
+          [[ "${VERSION}" != *~vnext* ]] || { echo "::error::Don't build vnext versions here"; exit 1; }
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
 
       # go.mod's toolchain line, or else the newest patch of its go line: `go 1.25.0` alone
@@ -110,11 +112,10 @@ jobs:
         id: package
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          REVISION: ${{ github.run_number }}
         run: |
           set -euo pipefail
           sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends devscripts debhelper
-          DEB_VERSION="${VERSION}-$((1000 + REVISION))"
+          DEB_VERSION="${VERSION}-$(date +%s)"
           dch --changelog packages/stellar-horizon/debian/changelog --distribution jammy \
             --newversion "${DEB_VERSION}" "New horizon version"
           mv packages/stellar-horizon "stellar-horizon-${VERSION}"

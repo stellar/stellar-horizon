@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Package version in testing, including the revision, for example 30.0.1-1001
+        description: Package version in testing, including the revision, for example 30.0.1-1796659200
         required: true
 
 permissions: {}

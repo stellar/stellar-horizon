@@ -13,7 +13,7 @@ on:
   workflow_call:
     inputs:
       version:
-        description: Package version, including the revision, for example 30.0.1-1001
+        description: Package version, including the revision, for example 30.0.1-1796659200
         type: string
         required: true
       stellar_core_version:
@@ -27,7 +27,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Package version, including the revision, for example 30.0.1-1001
+        description: Package version, including the revision, for example 30.0.1-1796659200
         required: true
       stellar_core_version:
         description: stellar-core package version to bundle. Empty takes the latest stable
