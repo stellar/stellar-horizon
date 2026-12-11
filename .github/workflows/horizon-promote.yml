@@ -1,0 +1,82 @@
+name: Horizon promote to stable
+
+# Promotes a published stellar-horizon package from testing to stable on apt.stellar.org (jammy and
+# noble), then its image from dev/stellar-horizon to prd/stellar-horizon, public ECR and Docker Hub,
+# moving their `stable` and `latest` tags.
+#
+# The same file is in stellar-horizon and stellar-horizon-internal, but it only runs in
+# stellar-horizon. The package and the image are the same whichever repo built them, so promote
+# releases built in stellar-horizon-internal from here too. Run it from main, like
+# horizon-package.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version in testing, including the revision, for example 30.0.1-1796659200
+        required: true
+
+permissions: {}
+
+# One promotion at a time, so `latest` and `stable` end on the last one
+concurrency:
+  group: horizon-promote
+  cancel-in-progress: false
+
+env:
+  PUBLIC_IMAGE: public.ecr.aws/stellar/stellar-horizon
+  DOCKERHUB_IMAGE: docker.io/stellar/stellar-horizon
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check the repo and version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [ "${GITHUB_REPOSITORY}" = stellar/stellar-horizon ] ||
+            { echo "::error::Promote from stellar/stellar-horizon, which also promotes packages built here"; exit 1; }
+          # Prereleases (~rc1, ~vnext) stay out of stable
+          [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]] ||
+            { echo "::error::version ${VERSION} isn't X.Y.Z-revision"; exit 1; }
+
+  apt:
+    needs: check
+    permissions:
+      id-token: write
+    uses: stellar/actions/.github/workflows/deb-s3-publish.yml@main
+    with:
+      copy: stellar-horizon_${{ inputs.version }}_amd64
+
+  images:
+    needs: apt
+    runs-on: ubuntu-24.04
+    permissions:
+      id-token: write # to sign in to ECR
+    steps:
+      - id: ecr
+        uses: stellar/actions/sdf-ecr-login@main
+        with:
+          login-public-ecr: 'true'
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Copies the dev image by digest, without pulling or rebuilding it
+      - name: Tag the image
+        env:
+          VERSION: ${{ inputs.version }}
+          REGISTRY: ${{ steps.ecr.outputs.ecr-registry }}
+        run: |
+          set -euo pipefail
+          dev="${REGISTRY}/dev/stellar-horizon:${VERSION}"
+          prd="${REGISTRY}/prd/stellar-horizon:${VERSION}"
+          docker buildx imagetools create --prefer-index=false --tag "${prd}" "${dev}"
+          for image in "${PUBLIC_IMAGE}" "${DOCKERHUB_IMAGE}"; do
+            docker buildx imagetools create --prefer-index=false \
+              --tag "${image}:${VERSION}" --tag "${image}:${VERSION%-*}" \
+              --tag "${image}:stable" --tag "${image}:latest" "${prd}"
+          done
+          docker buildx imagetools inspect "${prd}"
